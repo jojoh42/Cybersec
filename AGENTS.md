@@ -19,7 +19,7 @@ für autorisierte Sicherheitsprüfungen eigener Entwicklungen, interner Systeme 
 - Werkzeuge vor Vermutungen: `semgrep`, `bandit`, `gitleaks`, `trivy`, Tests und Linter ausführen und deren
   Ergebnisse im Code bestätigen.
 - Für Code-Reviews den Agenten `security-code-reviewer` nutzen, für Web/API `web-assessor`, für ABAP
-  `abap-reviewer`. Befehle: `/review <pfad>`, `/bericht`.
+  `abap-reviewer`, für UI5/RAP/CAP/Integration Suite/Forms `sap-reviewer`. Befehle: `/review <pfad>`, `/bericht`.
 
 ## Entwicklung
 - secassist: `cd secassist && pip install -e . pytest && pytest -q`
