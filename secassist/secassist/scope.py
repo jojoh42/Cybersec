@@ -30,6 +30,7 @@ class Scope:
     exclude_networks: list[ipaddress._BaseNetwork] = field(default_factory=list)
     code_paths: list[str] = field(default_factory=list)
     max_requests_per_second: int = 10
+    local_only: bool = False                                 # kundendaten: true -> nur lokale KI
 
     # ------------------------------------------------------------------ laden
     @classmethod
@@ -56,6 +57,7 @@ class Scope:
             exclude_networks=[ipaddress.ip_network(n, strict=False) for n in exclude.get("networks", []) or []],
             code_paths=[os.path.realpath(os.path.join(base, p)) for p in targets.get("code_paths", []) or []],
             max_requests_per_second=int(raw.get("max_requests_per_second", 10)),
+            local_only=bool(raw.get("kundendaten", False)),
         )
 
     # ---------------------------------------------------------------- prüfen
@@ -134,5 +136,6 @@ class Scope:
             f"Netze: {', '.join(map(str, self.networks)) or '-'}\n"
             f"Ausgeschlossen: {', '.join(self.exclude_hosts + [str(n) for n in self.exclude_networks]) or '-'}\n"
             f"Code-Pfade: {', '.join(self.code_paths) or '-'}\n"
-            f"Max. Requests/s: {self.max_requests_per_second}"
+            f"Max. Requests/s: {self.max_requests_per_second}\n"
+            f"KI-Modell: {'nur lokal (Kundendaten)' if self.local_only else 'lokal oder Claude-API'}"
         )

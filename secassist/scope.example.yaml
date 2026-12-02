@@ -7,6 +7,8 @@ authorized_by: "Max Mustermann, CTO – Auftrag vom 2026-11-20"   # Wer hat schr
 valid_until: 2026-12-31                      # Danach verweigert das Tool jede Aktion
 
 max_requests_per_second: 10                  # Rate-Limit für Scanner
+kundendaten: true                            # true = Code/Daten nur an lokale KI (--backend local),
+                                             #        die Claude-API ist dann gesperrt
 
 targets:
   hosts:

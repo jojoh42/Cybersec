@@ -1,19 +1,25 @@
-"""Agenten-Schleife: Claude plant, ruft Werkzeuge auf, der Mensch gibt Netzwerk-Aktionen frei."""
+"""Agenten-Schleife: das Modell plant und ruft Werkzeuge auf, der Mensch gibt Netzwerk-Aktionen frei.
+
+Modell wahlweise Claude (``backend="anthropic"``) oder ein lokales Modell über eine OpenAI-kompatible
+Schnittstelle (``backend="local"``). Steht in der Scope-Datei ``kundendaten: true``, ist nur ``local``
+erlaubt.
+"""
 from __future__ import annotations
 
-import json
+import os
 import uuid
 from dataclasses import dataclass
 from typing import Callable
 
-import anthropic
+import anthropic  # noqa: F401 – bleibt für Tests (agent.anthropic wird dort ersetzt)
 
 from .audit import AuditLog
-from .scope import Scope
+from .llm import CLAUDE_MODEL, FALLBACK_BETA, AnthropicSession, OpenAICompatSession  # noqa: F401
+from .scope import Scope, ScopeError
 from .tools import TOOL_DEFINITIONS, ToolContext, execute
 
-MODEL = "claude-opus-5-5"
-FALLBACK_BETA = "server-side-fallback-2026-07-01"
+MODEL = CLAUDE_MODEL
+DEFAULT_LOCAL_URL = "http://127.0.0.1:11434/v1"  # Ollama; Strata: http://127.0.0.1:8080/v1, LiteLLM: :4000/v1
 
 SYSTEM_PROMPT = """You are a security assessment assistant working for a security team on an AUTHORIZED engagement. \
 The engagement scope (targets, exclusions, validity, rate limit) is given below and is enforced by the tools; \
@@ -55,6 +61,26 @@ class RunResult:
     audit_path: str
 
 
+def make_session(scope: Scope, system: str, effort: str, backend: str | None = None,
+                 model: str | None = None, base_url: str | None = None, api_key: str | None = None):
+    """Wählt das Modell. Standardwerte aus SECASSIST_BACKEND / _MODEL / _BASE_URL / _API_KEY."""
+    backend = backend or os.environ.get("SECASSIST_BACKEND", "anthropic")
+    if backend == "anthropic":
+        if scope.local_only:
+            raise ScopeError("Die Scope-Datei verlangt lokale KI (kundendaten: true) – die Claude-API ist für "
+                             "diesen Auftrag gesperrt. Mit --backend local und einem lokalen Modell starten.")
+        return AnthropicSession(system, TOOL_DEFINITIONS, effort=effort,
+                                model=model or os.environ.get("SECASSIST_MODEL") or MODEL)
+    if backend == "local":
+        model = model or os.environ.get("SECASSIST_MODEL")
+        if not model:
+            raise ValueError("Für --backend local bitte ein Modell angeben (--model oder SECASSIST_MODEL)")
+        return OpenAICompatSession(system, TOOL_DEFINITIONS, model=model,
+                                   base_url=base_url or os.environ.get("SECASSIST_BASE_URL", DEFAULT_LOCAL_URL),
+                                   api_key=api_key or os.environ.get("SECASSIST_API_KEY"))
+    raise ValueError(f"Unbekanntes Backend: {backend} (anthropic oder local)")
+
+
 def run_assessment(
     scope: Scope,
     mode: str,
@@ -66,90 +92,71 @@ def run_assessment(
     max_turns: int = 60,
     effort: str = "high",
     session_id: str | None = None,
+    backend: str | None = None,
+    model: str | None = None,
+    base_url: str | None = None,
+    api_key: str | None = None,
 ) -> RunResult:
     scope.check_valid()
+    system = SYSTEM_PROMPT + "\n\n# Scope\n" + scope.summary()
+    llm = make_session(scope, system, effort, backend, model, base_url, api_key)
     session_id = session_id or uuid.uuid4().hex[:12]
     audit = AuditLog(log_dir, session_id)
     ctx = ToolContext(scope=scope, approve=approve, audit=audit)
-    client = anthropic.Anthropic()
 
-    system = SYSTEM_PROMPT + "\n\n# Scope\n" + scope.summary()
     user_msg = f"Mode: {mode}\nTarget: {target}\n"
     if instructions:
         user_msg += f"Additional instructions from the tester:\n{instructions}\n"
-    messages: list[dict] = [{"role": "user", "content": user_msg}]
+    llm.add_user(user_msg)
     audit.write("session_start", mode=mode, target=target, instructions=instructions,
-                engagement=scope.engagement, client=scope.client, model=MODEL)
-    on_event("start", {"session_id": session_id, "mode": mode, "target": target})
+                engagement=scope.engagement, client=scope.client, model=llm.model, backend=llm.backend)
+    on_event("start", {"session_id": session_id, "mode": mode, "target": target,
+                       "backend": llm.backend, "model": llm.model})
 
     summary, stopped = "", "max_turns"
-    for turn in range(max_turns):
-        try:
-            response = client.beta.messages.create(
-                model=MODEL,
-                max_tokens=16000,
-                betas=[FALLBACK_BETA],
-                fallbacks="default",
-                thinking={"type": "adaptive", "display": "summarized"},
-                output_config={"effort": effort},
-                cache_control={"type": "ephemeral"},
-                system=system,
-                tools=TOOL_DEFINITIONS,
-                messages=messages,
-            )
-        except anthropic.RateLimitError as e:
-            stopped = f"rate_limit: {e.message}"
+    for turn_no in range(max_turns):
+        turn = llm.step()
+        if turn.stop == "error":
+            stopped = turn.error
             break
-        except anthropic.APIStatusError as e:
-            stopped = f"api_error {e.status_code}: {e.message}"
-            break
-        except anthropic.APIConnectionError:
-            stopped = "connection_error"
-            break
+        audit.write("model_turn", turn=turn_no, stop_reason=turn.stop, model=turn.model, usage=turn.usage)
 
-        audit.write("model_turn", turn=turn, stop_reason=response.stop_reason, model=response.model,
-                    usage=response.usage.to_dict())
-
-        if response.stop_reason == "refusal":
-            details = response.stop_details.to_dict() if response.stop_details else {}
-            audit.write("refusal", **details)
-            on_event("refusal", details)
+        if turn.stop == "refusal":
+            audit.write("refusal", **turn.refusal)
+            on_event("refusal", turn.refusal)
             stopped = "refusal"
             summary = ("Das Modell hat diesen Schritt abgelehnt "
-                       f"(Kategorie: {details.get('category')}). Ergebnisse bis hierhin bleiben gültig. "
+                       f"(Kategorie: {turn.refusal.get('category')}). Ergebnisse bis hierhin bleiben gültig. "
                        "Bei legitimer Sicherheitsarbeit hilft ggf. das Cyber Verification Program von Anthropic.")
             break
 
-        for block in response.content:
-            if block.type == "thinking" and block.thinking:
-                on_event("thinking", {"text": block.thinking})
-            elif block.type == "text" and block.text:
-                on_event("text", {"text": block.text})
-            elif block.type == "fallback":
-                on_event("info", {"text": f"Fallback: {block.from_.model} -> {block.to.model}"})
+        for text in turn.thinking:
+            on_event("thinking", {"text": text})
+        for text in turn.texts:
+            on_event("text", {"text": text})
+        for text in turn.info:
+            on_event("info", {"text": text})
 
-        messages.append({"role": "assistant", "content": response.content})
-
-        if response.stop_reason == "pause_turn":
+        if turn.stop == "pause":
             continue
-        if response.stop_reason == "max_tokens":
-            messages.append({"role": "user", "content": "Your last response was cut off. Please continue."})
+        if turn.stop == "max_tokens":
+            llm.add_user("Your last response was cut off. Please continue.")
             continue
-
-        tool_uses = [b for b in response.content if b.type == "tool_use"]
-        if not tool_uses:
-            summary = "\n".join(b.text for b in response.content if b.type == "text")
+        if not turn.tool_calls:
+            summary = "\n".join(turn.texts)
             stopped = "done"
             break
 
         results = []
-        for tu in tool_uses:
-            args = tu.input if isinstance(tu.input, dict) else json.loads(tu.input)
-            on_event("tool_call", {"id": tu.id, "name": tu.name, "input": args})
-            result, is_error = execute(ctx, tu.name, args)
-            on_event("tool_result", {"id": tu.id, "name": tu.name, "result": result[:2000], "is_error": is_error})
-            results.append({"type": "tool_result", "tool_use_id": tu.id, "content": result, "is_error": is_error})
-        messages.append({"role": "user", "content": results})
+        for tc in turn.tool_calls:
+            on_event("tool_call", {"id": tc.id, "name": tc.name, "input": tc.args})
+            if tc.error:
+                result, is_error = f"Werkzeug-Aufruf nicht ausführbar: {tc.error}", True
+            else:
+                result, is_error = execute(ctx, tc.name, tc.args)
+            on_event("tool_result", {"id": tc.id, "name": tc.name, "result": result[:2000], "is_error": is_error})
+            results.append((tc.id, result, is_error))
+        llm.add_tool_results(results)
 
     audit.write("session_end", stopped=stopped, findings=len(ctx.findings))
     on_event("done", {"stopped": stopped, "findings": len(ctx.findings)})

@@ -22,7 +22,9 @@ def _cli_approve(summary: str, details: dict) -> bool:
 
 
 def _cli_event(kind: str, data: dict) -> None:
-    if kind == "thinking":
+    if kind == "start":
+        print(f"Modell: {data.get('backend')} / {data.get('model')}")
+    elif kind == "thinking":
         print(f"\033[2m[denkt] {data['text']}\033[0m")
     elif kind == "text":
         print(f"\n{data['text']}")
@@ -45,7 +47,8 @@ def cmd_run(a: argparse.Namespace) -> int:
         print("Abgebrochen.")
         return 1
     result = run_assessment(scope, a.mode, a.target, a.instructions or "", approve=_cli_approve,
-                            on_event=_cli_event, log_dir=a.log_dir, max_turns=a.max_turns, effort=a.effort)
+                            on_event=_cli_event, log_dir=a.log_dir, max_turns=a.max_turns, effort=a.effort,
+                            backend=a.backend, model=a.model, base_url=a.base_url)
     os.makedirs(a.report_dir, exist_ok=True)
     path = os.path.join(a.report_dir, f"bericht-{result.session_id}.md")
     with open(path, "w", encoding="utf-8") as f:
@@ -97,6 +100,11 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--instructions", help="Zusätzliche Hinweise, z. B. Test-Accounts oder Fokus")
     r.add_argument("--effort", default="high", choices=["low", "medium", "high", "xhigh", "max"])
     r.add_argument("--max-turns", type=int, default=60)
+    r.add_argument("--backend", choices=["anthropic", "local"],
+                   help="Modell: Claude-API oder lokal (Standard: SECASSIST_BACKEND bzw. anthropic)")
+    r.add_argument("--model", help="Modellname, z. B. qwen3-coder:30b (Standard: SECASSIST_MODEL)")
+    r.add_argument("--base-url", help="OpenAI-kompatible Schnittstelle für --backend local "
+                                      "(Standard: SECASSIST_BASE_URL bzw. Ollama auf 127.0.0.1:11434)")
     r.add_argument("--log-dir", default="logs")
     r.add_argument("--report-dir", default="reports")
     r.add_argument("--yes", action="store_true", help="Scope-Bestätigung überspringen")
