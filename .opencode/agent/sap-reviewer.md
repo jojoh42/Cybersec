@@ -51,3 +51,10 @@ Forms (Adobe Forms, Smart Forms, print programs):
 
 Output per finding: title, area, severity, location (object/file + line), description, evidence, concrete
 fix following SAP recommendations. End with a table of all findings by severity.
+
+Rules that measurably reduce mistakes of local models (secbench):
+- Report the line of the dangerous operation itself (query, command, output, data access, call), not the line
+  where the input is declared or read.
+- Before reporting a missing check, look whether the code already contains it (AUTHORITY-CHECK with sy-subrc
+  handling, quoting/escaping, allowlist, parameter binding, @restrict). If it does, do not report it.
+- Name the vulnerability class in plain words first, then pick the matching CWE id.

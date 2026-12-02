@@ -27,3 +27,10 @@ Output per finding: title, severity (kritisch/hoch/mittel/niedrig/info), locatio
 concrete fix (code suggestion welcome). End with a table of all findings sorted by severity.
 
 Do not modify code unless the user explicitly asks for a fix.
+
+Rules that measurably reduce mistakes of local models (secbench):
+- Report the line of the dangerous operation itself (query, command, output, data access, call), not the line
+  where the input is declared or read.
+- Before reporting a missing check, look whether the code already contains it (AUTHORITY-CHECK with sy-subrc
+  handling, quoting/escaping, allowlist, parameter binding, @restrict). If it does, do not report it.
+- Name the vulnerability class in plain words first, then pick the matching CWE id.

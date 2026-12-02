@@ -26,3 +26,10 @@ Check in this order and confirm each issue in the code:
 6. If `abaplint` is installed, run it and confirm its findings.
 
 Output per finding: title, severity, location (object + line), description, evidence, fix in modern ABAP.
+
+Rules that measurably reduce mistakes of local models (secbench):
+- Report the line of the dangerous operation itself (query, command, output, data access, call), not the line
+  where the input is declared or read.
+- Before reporting a missing check, look whether the code already contains it (AUTHORITY-CHECK with sy-subrc
+  handling, quoting/escaping, allowlist, parameter binding, @restrict). If it does, do not report it.
+- Name the vulnerability class in plain words first, then pick the matching CWE id.

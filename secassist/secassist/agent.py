@@ -19,6 +19,16 @@ from .scope import Scope, ScopeError
 from .tools import TOOL_DEFINITIONS, ToolContext, execute
 
 MODEL = CLAUDE_MODEL
+LOCAL_MODEL_HINTS = """
+
+# Hints for this model (measured with secbench)
+- Report the line of the dangerous operation itself (query, command, output, data access, call), not the line where
+  the input is declared or read.
+- Before reporting a missing check, look whether the code already contains it (AUTHORITY-CHECK with sy-subrc handling,
+  quoting/escaping, allowlist, parameter binding, @restrict). If it does, do not record a finding.
+- Name the vulnerability class in plain words first, then choose the CWE id for `category` that matches exactly that class.
+- Work in small steps: one file or one check at a time."""
+
 DEFAULT_LOCAL_URL = "http://127.0.0.1:11434/v1"  # Ollama; Strata: http://127.0.0.1:8080/v1, LiteLLM: :4000/v1
 
 SYSTEM_PROMPT = """You are a security assessment assistant working for a security team on an AUTHORIZED engagement. \
@@ -75,7 +85,7 @@ def make_session(scope: Scope, system: str, effort: str, backend: str | None = N
         model = model or os.environ.get("SECASSIST_MODEL")
         if not model:
             raise ValueError("Für --backend local bitte ein Modell angeben (--model oder SECASSIST_MODEL)")
-        return OpenAICompatSession(system, TOOL_DEFINITIONS, model=model,
+        return OpenAICompatSession(system + LOCAL_MODEL_HINTS, TOOL_DEFINITIONS, model=model,
                                    base_url=base_url or os.environ.get("SECASSIST_BASE_URL", DEFAULT_LOCAL_URL),
                                    api_key=api_key or os.environ.get("SECASSIST_API_KEY"))
     raise ValueError(f"Unbekanntes Backend: {backend} (anthropic oder local)")
