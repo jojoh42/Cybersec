@@ -249,20 +249,33 @@ def _http_request(ctx: ToolContext, args: dict) -> str:
     return f"HTTP {status}\n{header_text}\n\n{body.decode(errors='replace')}"
 
 
+def _resolve(ctx: ToolContext, path: str) -> str:
+    """Relative Pfade (z. B. ein Dateiname aus list_files) innerhalb der freigegebenen Code-Pfade suchen.
+
+    Die eigentliche Freigabe-Prüfung macht danach weiterhin scope.check_path (Symlinks/../ aufgelöst).
+    """
+    if not os.path.isabs(path) and not os.path.exists(path):
+        for base in ctx.scope.code_paths:
+            candidate = os.path.join(base, path)
+            if os.path.exists(candidate):
+                return ctx.scope.check_path(candidate)
+    return ctx.scope.check_path(path)
+
+
 def _list_files(ctx: ToolContext, args: dict) -> str:
-    root = ctx.scope.check_path(args["path"])
+    root = _resolve(ctx, args["path"])
     out = []
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS)
         for fn in sorted(filenames):
-            out.append(os.path.relpath(os.path.join(dirpath, fn), root))
+            out.append(os.path.join(dirpath, fn))  # vollständiger Pfad – direkt für read_file nutzbar
             if len(out) >= 500:
                 return "\n".join(out) + "\n[... mehr als 500 Dateien, Unterverzeichnis angeben ...]"
     return "\n".join(out) or "(leer)"
 
 
 def _read_file(ctx: ToolContext, args: dict) -> str:
-    path = ctx.scope.check_path(args["path"])
+    path = _resolve(ctx, args["path"])
     if os.path.getsize(path) > MAX_FILE_BYTES and not args["end_line"]:
         return f"Datei ist größer als {MAX_FILE_BYTES} Bytes – bitte Zeilenbereich angeben."
     with open(path, encoding="utf-8", errors="replace") as f:
@@ -274,7 +287,7 @@ def _read_file(ctx: ToolContext, args: dict) -> str:
 
 
 def _search_code(ctx: ToolContext, args: dict) -> str:
-    root = ctx.scope.check_path(args["path"])
+    root = _resolve(ctx, args["path"])
     try:
         rx = re.compile(args["pattern"])
     except re.error as e:
@@ -290,7 +303,7 @@ def _search_code(ctx: ToolContext, args: dict) -> str:
                 with open(p, encoding="utf-8", errors="ignore") as f:
                     for no, line in enumerate(f, 1):
                         if rx.search(line):
-                            hits.append(f"{os.path.relpath(p, root)}:{no}: {line.strip()[:300]}")
+                            hits.append(f"{p}:{no}: {line.strip()[:300]}")
                             if len(hits) >= 200:
                                 return "\n".join(hits) + "\n[... mehr als 200 Treffer ...]"
             except OSError:

@@ -124,3 +124,17 @@ def test_backend_selection_from_environment(scope, monkeypatch):  # noqa: F811
 def test_openai_tools_translation():
     t = openai_tools(TOOL_DEFINITIONS)[0]
     assert t["type"] == "function" and t["function"]["parameters"]["type"] == "object"
+
+
+def test_file_names_from_list_files_can_be_read_directly(scope, tmp_path, monkeypatch):  # noqa: F811
+    """Kleine Modelle geben oft nur den Dateinamen weiter – das muss innerhalb des Scopes funktionieren."""
+    from secassist.tools import ToolContext, execute
+    from secassist.audit import AuditLog
+    monkeypatch.chdir("/")  # Arbeitsverzeichnis ist NICHT der Code-Ordner
+    ctx = ToolContext(scope=scope, approve=lambda s, d: False, audit=AuditLog(str(tmp_path / "logs"), "t"))
+    listing, err = execute(ctx, "list_files", {"path": str(tmp_path / "code")})
+    assert not err and str(tmp_path / "code" / "app.py") in listing
+    content, err = execute(ctx, "read_file", {"path": "app.py", "start_line": 1, "end_line": 0})
+    assert not err and "password" in content
+    blocked, err = execute(ctx, "read_file", {"path": "../secret.txt", "start_line": 1, "end_line": 0})
+    assert err and "geheim" not in blocked
