@@ -27,7 +27,9 @@ LOCAL_MODEL_HINTS = """
 - Before reporting a missing check, look whether the code already contains it (AUTHORITY-CHECK with sy-subrc handling,
   quoting/escaping, allowlist, parameter binding, @restrict). If it does, do not record a finding.
 - Name the vulnerability class in plain words first, then choose the CWE id for `category` that matches exactly that class.
-- Work in small steps: one file or one check at a time."""
+- Work in small steps: one file or one check at a time.
+- Read the files first. As soon as you have confirmed an issue in the code, record it with record_finding before
+  moving on – do not spend many turns on regex searches. `search_code` takes a plain regex, no quotes."""
 
 DEFAULT_LOCAL_URL = "http://127.0.0.1:11434/v1"  # Ollama; Strata: http://127.0.0.1:8080/v1, LiteLLM: :4000/v1
 

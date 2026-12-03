@@ -138,3 +138,22 @@ def test_file_names_from_list_files_can_be_read_directly(scope, tmp_path, monkey
     assert not err and "password" in content
     blocked, err = execute(ctx, "read_file", {"path": "../secret.txt", "start_line": 1, "end_line": 0})
     assert err and "geheim" not in blocked
+
+
+def test_search_code_accepts_python_style_patterns(scope, tmp_path):  # noqa: F811
+    from secassist.audit import AuditLog
+    from secassist.tools import ToolContext, execute
+    ctx = ToolContext(scope=scope, approve=lambda s, d: False, audit=AuditLog(str(tmp_path / "logs"), "t"))
+    for pattern in ['r"password"', "'password'", "password"]:
+        out, err = execute(ctx, "search_code", {"path": str(tmp_path / "code"), "pattern": pattern})
+        assert not err and "app.py:1" in out, pattern
+
+
+def test_category_is_corrected_when_it_contradicts_the_description():
+    from secassist.cwe import check_category
+    fixed = check_category("OWASP Top 10 - A01:2021 - Broken Access Control",
+                           "SQL Injection in user lookup", "query built with f-string")
+    assert fixed.startswith("CWE-89 SQL-Injection") and "Broken Access Control" in fixed
+    assert check_category("CWE-89", "SQL Injection", "x") == "CWE-89"
+    assert check_category("CWE-798", "Hartkodiertes Passwort", "d") == "CWE-798"
+    assert check_category("Konfiguration", "Debug-Modus aktiv", "d") == "Konfiguration"

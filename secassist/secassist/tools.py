@@ -17,6 +17,7 @@ import urllib.request
 from dataclasses import dataclass, field
 from typing import Callable
 
+from .cwe import check_category
 from .scope import Scope, ScopeError
 
 MAX_OUTPUT_CHARS = 20_000
@@ -288,8 +289,13 @@ def _read_file(ctx: ToolContext, args: dict) -> str:
 
 def _search_code(ctx: ToolContext, args: dict) -> str:
     root = _resolve(ctx, args["path"])
+    pattern = args["pattern"].strip()
+    # Kleine Modelle schreiben Muster oft als Python-Literal (r"..." oder "...") – Hülle entfernen.
+    m = re.fullmatch(r"""[rR]?(["'])(.*)\1""", pattern, flags=re.DOTALL)
+    if m:
+        pattern = m.group(2)
     try:
-        rx = re.compile(args["pattern"])
+        rx = re.compile(pattern)
     except re.error as e:
         return f"Ungültiger Regex: {e}"
     hits = []
@@ -312,8 +318,11 @@ def _search_code(ctx: ToolContext, args: dict) -> str:
 
 
 def _record_finding(ctx: ToolContext, args: dict) -> str:
-    ctx.findings.append(dict(args))
-    ctx.audit.write("finding", **args)
+    finding = dict(args)
+    finding["category"] = check_category(finding.get("category", ""), finding.get("title", ""),
+                                         finding.get("description", ""))
+    ctx.findings.append(finding)
+    ctx.audit.write("finding", **finding)
     return f"Befund #{len(ctx.findings)} gespeichert."
 
 
